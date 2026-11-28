@@ -30,7 +30,7 @@ jobs:
           mkdir -p app/src/main/assets
 
           cp -r . app/src/main/assets/
-          rm -rf app/src/main/assets/.github app/src/main/assets/app
+          rm -rf app/src/main/assets/.github app/src/main/assets/.git app/src/main/assets/app
 
           cat << 'EOF' > settings.gradle
           rootProject.name = "IntelligenceBook"
