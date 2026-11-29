@@ -3,7 +3,9 @@ name: Build Intelligence Book APK
 
 on:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -11,6 +13,7 @@ permissions:
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -23,42 +26,43 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle
+      - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.7'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: |
+            platform-tools
+            platforms;android-34
+            build-tools;34.0.0
 
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
-          yes | sdkmanager --licenses
-
-      - name: Create Android WebView project
+      - name: Create Android project
         shell: bash
         run: |
           set -e
 
-          test -f index.html
-
-          mkdir -p android_webview/app/src/main/assets
           mkdir -p android_webview/app/src/main/java/com/intelligencebook/app
+          mkdir -p android_webview/app/src/main/res/layout
+          mkdir -p android_webview/app/src/main/res/values
+          mkdir -p android_webview/app/src/main/assets
 
-          rsync -av ./ android_webview/app/src/main/assets/ \
-            --exclude=".git/" \
-            --exclude=".github/" \
-            --exclude="android_webview/" \
-            --exclude="android/" \
-            --exclude="node_modules/" \
-            --exclude="package.json" \
-            --exclude="package-lock.json" \
-            --exclude="build-apk.yml"
+          # Copy website files into Android assets
+          find . -maxdepth 1 -mindepth 1 \
+            ! -name '.git' \
+            ! -name '.github' \
+            ! -name 'android_webview' \
+            ! -name 'node_modules' \
+            -exec cp -R {} android_webview/app/src/main/assets/ \;
 
-          cd android_webview
+          # Make sure the main website file exists
+          test -f android_webview/app/src/main/assets/index.html
 
-          cat > settings.gradle <<'EOF'
+          # Root Gradle settings
+          cat > android_webview/settings.gradle <<'EOF'
           pluginManagement {
               repositories {
                   google()
@@ -79,38 +83,39 @@ jobs:
           include ':app'
           EOF
 
-          cat > build.gradle <<'EOF'
+          # Root build file
+          cat > android_webview/build.gradle <<'EOF'
           plugins {
-              id 'com.android.application' version '8.7.3' apply false
+              id 'com.android.application' version '8.2.2' apply false
           }
           EOF
 
-          cat > gradle.properties <<'EOF'
+          # Gradle properties
+          cat > android_webview/gradle.properties <<'EOF'
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
           EOF
 
-          mkdir -p app/src/main
-
-          cat > app/build.gradle <<'EOF'
+          # App build file
+          cat > android_webview/app/build.gradle <<'EOF'
           plugins {
               id 'com.android.application'
           }
 
           android {
               namespace 'com.intelligencebook.app'
-              compileSdk 35
+              compileSdk 34
 
               defaultConfig {
                   applicationId 'com.intelligencebook.app'
                   minSdk 23
-                  targetSdk 35
+                  targetSdk 34
                   versionCode 1
                   versionName '1.0'
               }
 
               buildTypes {
-                  debug {
+                  release {
                       minifyEnabled false
                   }
               }
@@ -122,22 +127,40 @@ jobs:
           }
           EOF
 
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          # App name
+          cat > android_webview/app/src/main/res/values/strings.xml <<'EOF'
+          <resources>
+              <string name="app_name">Intelligence Book</string>
+          </resources>
+          EOF
+
+          # WebView layout
+          cat > android_webview/app/src/main/res/layout/activity_main.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <WebView xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/webview"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent" />
+          EOF
+
+          # Android manifest
+          cat > android_webview/app/src/main/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
               <uses-permission android:name="android.permission.INTERNET" />
 
               <application
-                  android:label="Intelligence Book"
+                  android:allowBackup="true"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:usesCleartextTraffic="true"
-                  android:hardwareAccelerated="true">
+                  android:usesCleartextTraffic="true">
 
                   <activity
                       android:name=".MainActivity"
-                      android:exported="true"
-                      android:screenOrientation="portrait">
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:exported="true">
 
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
@@ -149,41 +172,52 @@ jobs:
           </manifest>
           EOF
 
-          cat > app/src/main/java/com/intelligencebook/app/MainActivity.java <<'EOF'
+          # Main Android activity
+          cat > android_webview/app/src/main/java/com/intelligencebook/app/MainActivity.java <<'EOF'
           package com.intelligencebook.app;
 
           import android.app.Activity;
           import android.os.Bundle;
-          import android.webkit.WebView;
           import android.webkit.WebSettings;
+          import android.webkit.WebView;
           import android.webkit.WebViewClient;
-          import android.webkit.WebChromeClient;
+          import android.view.View;
 
           public class MainActivity extends Activity {
+
               private WebView webView;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
 
-                  webView = new WebView(this);
-                  setContentView(webView);
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                  );
+
+                  setContentView(R.layout.activity_main);
+
+                  webView = findViewById(R.id.webview);
 
                   WebSettings settings = webView.getSettings();
                   settings.setJavaScriptEnabled(true);
                   settings.setDomStorageEnabled(true);
                   settings.setAllowFileAccess(true);
-                  settings.setAllowContentAccess(true);
                   settings.setMediaPlaybackRequiresUserGesture(false);
 
                   webView.setWebViewClient(new WebViewClient());
-                  webView.setWebChromeClient(new WebChromeClient());
 
                   if (savedInstanceState != null) {
                       webView.restoreState(savedInstanceState);
                   } else {
                       webView.loadUrl("file:///android_asset/index.html");
                   }
+              }
+
+              @Override
+              protected void onSaveInstanceState(Bundle outState) {
+                  super.onSaveInstanceState(outState);
+                  webView.saveState(outState);
               }
 
               @Override
@@ -194,24 +228,18 @@ jobs:
                       super.onBackPressed();
                   }
               }
-
-              @Override
-              protected void onSaveInstanceState(Bundle outState) {
-                  super.onSaveInstanceState(outState);
-                  if (webView != null) {
-                      webView.saveState(outState);
-                  }
-              }
           }
           EOF
 
-          gradle wrapper --gradle-version 8.9
-
       - name: Build Debug APK
-        working-directory: android_webview
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          cd android_webview
+          gradle --no-daemon assembleDebug
+
+      - name: Verify APK
+        run: |
+          test -f android_webview/app/build/outputs/apk/debug/app-debug.apk
+          ls -lh android_webview/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -219,3 +247,4 @@ jobs:
           name: Intelligence-Book-APK
           path: android_webview/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 30
