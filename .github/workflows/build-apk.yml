@@ -26,31 +26,36 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle 8.7
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
+          cmdline-tools-version: latest
           accept-android-sdk-licenses: true
           packages: |
             platform-tools
             platforms;android-34
             build-tools;34.0.0
 
-      - name: Create Android project
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.2.1'
+
+      - name: Create Android WebView Project
         shell: bash
         run: |
           set -e
 
-          mkdir -p android_webview/app/src/main/java/com/intelligencebook/app
-          mkdir -p android_webview/app/src/main/res/layout
-          mkdir -p android_webview/app/src/main/res/values
-          mkdir -p android_webview/app/src/main/assets
+          if [ ! -f index.html ]; then
+            echo "ERROR: Repository root index.html not found!"
+            exit 1
+          fi
 
-          # Copy website files into Android assets
+          mkdir -p android_webview/app/src/main/assets
+          mkdir -p android_webview/app/src/main/java/com/intelligencebook/app
+          mkdir -p android_webview/app/src/main/res/values
+          mkdir -p android_webview/app/src/main/res/layout
+
           find . -maxdepth 1 -mindepth 1 \
             ! -name '.git' \
             ! -name '.github' \
@@ -58,10 +63,6 @@ jobs:
             ! -name 'node_modules' \
             -exec cp -R {} android_webview/app/src/main/assets/ \;
 
-          # Make sure the main website file exists
-          test -f android_webview/app/src/main/assets/index.html
-
-          # Root Gradle settings
           cat > android_webview/settings.gradle <<'EOF'
           pluginManagement {
               repositories {
@@ -83,20 +84,17 @@ jobs:
           include ':app'
           EOF
 
-          # Root build file
           cat > android_webview/build.gradle <<'EOF'
           plugins {
               id 'com.android.application' version '8.2.2' apply false
           }
           EOF
 
-          # Gradle properties
           cat > android_webview/gradle.properties <<'EOF'
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
           EOF
 
-          # App build file
           cat > android_webview/app/build.gradle <<'EOF'
           plugins {
               id 'com.android.application'
@@ -115,7 +113,7 @@ jobs:
               }
 
               buildTypes {
-                  release {
+                  debug {
                       minifyEnabled false
                   }
               }
@@ -127,14 +125,12 @@ jobs:
           }
           EOF
 
-          # App name
           cat > android_webview/app/src/main/res/values/strings.xml <<'EOF'
           <resources>
               <string name="app_name">Intelligence Book</string>
           </resources>
           EOF
 
-          # WebView layout
           cat > android_webview/app/src/main/res/layout/activity_main.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <WebView xmlns:android="http://schemas.android.com/apk/res/android"
@@ -143,7 +139,6 @@ jobs:
               android:layout_height="match_parent" />
           EOF
 
-          # Android manifest
           cat > android_webview/app/src/main/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -154,13 +149,13 @@ jobs:
                   android:allowBackup="true"
                   android:label="@string/app_name"
                   android:supportsRtl="true"
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:usesCleartextTraffic="true">
+                  android:hardwareAccelerated="true"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
                   <activity
                       android:name=".MainActivity"
-                      android:configChanges="orientation|screenSize|keyboardHidden"
-                      android:exported="true">
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
 
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
@@ -172,7 +167,6 @@ jobs:
           </manifest>
           EOF
 
-          # Main Android activity
           cat > android_webview/app/src/main/java/com/intelligencebook/app/MainActivity.java <<'EOF'
           package com.intelligencebook.app;
 
@@ -181,7 +175,6 @@ jobs:
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
-          import android.view.View;
 
           public class MainActivity extends Activity {
 
@@ -190,11 +183,6 @@ jobs:
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
-
-                  getWindow().getDecorView().setSystemUiVisibility(
-                      View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                  );
-
                   setContentView(R.layout.activity_main);
 
                   webView = findViewById(R.id.webview);
@@ -203,6 +191,7 @@ jobs:
                   settings.setJavaScriptEnabled(true);
                   settings.setDomStorageEnabled(true);
                   settings.setAllowFileAccess(true);
+                  settings.setAllowContentAccess(true);
                   settings.setMediaPlaybackRequiresUserGesture(false);
 
                   webView.setWebViewClient(new WebViewClient());
@@ -228,13 +217,28 @@ jobs:
                       super.onBackPressed();
                   }
               }
+
+              @Override
+              protected void onDestroy() {
+                  if (webView != null) {
+                      webView.destroy();
+                      webView = null;
+                  }
+                  super.onDestroy();
+              }
           }
           EOF
+
+      - name: Generate Gradle Wrapper
+        run: |
+          cd android_webview
+          gradle wrapper --gradle-version 8.2.1
 
       - name: Build Debug APK
         run: |
           cd android_webview
-          gradle --no-daemon assembleDebug
+          chmod +x gradlew
+          ./gradlew --no-daemon clean assembleDebug
 
       - name: Verify APK
         run: |
